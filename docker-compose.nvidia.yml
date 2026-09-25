@@ -1,0 +1,32 @@
+version: "3.9"
+
+services:
+  app:
+    build:
+      context: ./app
+      dockerfile: Dockerfile.nvidia
+      args:
+        CUDA_ARCH: ${CUDA_ARCH:-89}
+    container_name: twentyone_app
+    restart: unless-stopped
+    depends_on:
+      - chromadb
+    ports:
+      - "7000:7000"
+    volumes:
+      - ${HOME}/models:/models:ro
+      - ./rag/documents:/app/rag/documents:ro
+      - ./rag/coding_issues:/app/rag/coding_issues
+      - ./cleaned:/app/cleaned:ro
+      - ./data:/app/data:ro
+      - ./workspace:/app/workspace
+      - /home/tisiaaron/Doom:/AI-Powered-Project
+    env_file:
+      - .env
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

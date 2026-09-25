@@ -1,0 +1,15 @@
+  version: "3.9"
+
+  services:
+    chromadb:
+      image: chromadb/chroma:latest
+      container_name: twentyone_chroma
+      restart: unless-stopped
+      ports:
+        - "8000:8000"
+      volumes:
+        - ./rag/chroma:/chroma/chroma
+      environment:
+        IS_PERSISTENT: "TRUE"
+        PERSIST_DIRECTORY: /chroma/chroma
+        ANONYMIZED_TELEMETRY: "FALSE"

@@ -1,0 +1,10 @@
+data/
+cleaned/
+rag/chroma/
+rag/documents/
+workspace/
+.env
+__pycache__/
+*.pyc
+*.gguf
+.DS_Store

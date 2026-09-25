@@ -1,0 +1,7 @@
+fastapi
+uvicorn[standard]
+chromadb-client
+pypdf
+tqdm
+python-multipart
+pydantic

@@ -1,0 +1,49 @@
+# Development container — used by Rider and VSCode for editing
+# This is NOT the app runtime image (that's app/Dockerfile.nvidia)
+# This gives every developer the same Python environment without
+# installing anything on their host machine
+
+FROM python:3.12-slim
+
+# Install system tools useful during development
+RUN apt-get update && apt-get install -y \
+    git \
+    curl \
+    vim \
+    build-essential \
+    cmake \
+    && rm -rf /var/lib/apt/lists/*
+
+# Create a non-root user so file permissions match the host user
+# (avoids files being created as root inside the container)
+ARG USERNAME=vscode
+ARG USER_UID=1000
+ARG USER_GID=$USER_UID
+
+RUN groupadd --gid $USER_GID $USERNAME \
+    && useradd --uid $USER_UID --gid $USER_GID -m $USERNAME \
+    && apt-get update \
+    && apt-get install -y sudo \
+    && echo $USERNAME ALL=\(root\) NOPASSWD:ALL > /etc/sudoers.d/$USERNAME \
+    && chmod 0440 /etc/sudoers.d/$USERNAME
+
+# Set working directory
+WORKDIR /workspace
+
+# Install Python dependencies so Rider autocomplete and linting work
+# This installs the same packages as app/requirements.txt but without CUDA
+# (CUDA is only needed at runtime in the app container, not while editing)
+RUN pip install --no-cache-dir \
+    fastapi \
+    uvicorn[standard] \
+    chromadb-client \
+    pypdf \
+    tqdm \
+    python-multipart \
+    pydantic \
+    black \
+    pylint \
+    huggingface-hub
+
+# Switch to non-root user
+USER $USERNAME

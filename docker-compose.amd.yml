@@ -1,0 +1,30 @@
+version: "3.9"
+
+services:
+  app:
+    build:
+      context: ./app
+      dockerfile: Dockerfile.amd
+      args:
+        ROCM_GPU_TARGET: ${ROCM_GPU_TARGET:-gfx1100}
+    container_name: twentyone_app
+    restart: unless-stopped
+    depends_on:
+      - chromadb
+    ports:
+      - "7000:7000"
+    volumes:
+      - ${HOME}/models:/models:ro
+      - ./rag/documents:/app/rag/documents:ro
+      - ./rag/coding_issues:/app/rag/coding_issues
+      - ./cleaned:/app/cleaned:ro
+      - ./data:/app/data:ro
+      - ./workspace:/app/workspace
+    env_file:
+      - .env
+    devices:
+      - /dev/kfd:/dev/kfd
+      - /dev/dri:/dev/dri
+    group_add:
+      - video
+      - render

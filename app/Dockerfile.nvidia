@@ -1,0 +1,29 @@
+FROM nvidia/cuda:12.4.1-devel-ubuntu22.04
+
+ARG CUDA_ARCH=89
+
+RUN apt-get update && apt-get install -y \
+    python3 python3-pip python3-dev \
+    build-essential cmake git \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN ln -s /usr/bin/python3 /usr/bin/python
+
+WORKDIR /app
+
+ENV CMAKE_ARGS="-DGGML_CUDA=on -DCMAKE_CUDA_ARCHITECTURES=${CUDA_ARCH}"
+ENV FORCE_CMAKE=1
+
+RUN pip install --no-cache-dir \
+    llama-cpp-python \
+    --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cu124
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+RUN mkdir -p /app/workspace
+
+COPY src/ ./src/
+
+CMD ["uvicorn", "src.main:app", "--host", "0.0.0.0", "--port", "7000"]
+
