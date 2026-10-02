@@ -1,15 +1,32 @@
-  version: "3.9"
+services:
 
-  services:
-    chromadb:
-      image: chromadb/chroma:latest
-      container_name: twentyone_chroma
-      restart: unless-stopped
-      ports:
-        - "8000:8000"
-      volumes:
-        - ./rag/chroma:/chroma/chroma
-      environment:
-        IS_PERSISTENT: "TRUE"
-        PERSIST_DIRECTORY: /chroma/chroma
-        ANONYMIZED_TELEMETRY: "FALSE"
+  chromadb:
+    image: chromadb/chroma:latest
+    container_name: twentyone_chroma
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./rag/chroma:/chroma/chroma
+    environment:
+      IS_PERSISTENT: "TRUE"
+      PERSIST_DIRECTORY: /chroma/chroma
+      ANONYMIZED_TELEMETRY: "FALSE"
+
+  # Run once to download all models into the named volume:
+  # docker compose --profile download run --rm downloader
+  downloader:
+    image: python:3.12-slim
+    container_name: twentyone_downloader
+    volumes:
+      - models:/models
+      - ./scripts/download_models.sh:/download_models.sh:ro
+    env_file:
+      - .env
+    profiles:
+      - download
+    command: bash /download_models.sh
+
+volumes:
+  models:
+    name: twentyone_models

@@ -19,8 +19,6 @@ from src.config import WORKSPACE_DIR
 async def lifespan(app: FastAPI):
     print("[startup] Creating workspace directory...")
     WORKSPACE_DIR.mkdir(parents=True, exist_ok=True)
-    print("[startup] Pre-loading embedrding model...")
-    get_embed_model()
     print("[startup] Ready.")
     yield
 
