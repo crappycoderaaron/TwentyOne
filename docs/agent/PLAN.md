@@ -4,16 +4,16 @@ Rule: a phase is done only when `scripts/verify.sh <phase>` prints no FAIL. Then
 Do not rewrite [c] code to "improve" it; change it only when a check on this machine shows it broken.
 
 ## Phase 0 - Bring-up facts (change only docs/agent/*)
-- [ ] T0.1 Record env into STATE.md: `nvidia-smi --query-gpu=name,memory.total --format=csv`, `free -h`, `df -h .`,
+- [x] T0.1 Record env into STATE.md: `nvidia-smi --query-gpu=name,memory.total --format=csv`, `free -h`, `df -h .`,
       `docker --version`, `docker compose version`, running containers. Pick the profile (config/profiles/README.md)
       and ASK the user to set TWENTYONE_PROFILE in .env (rule 6: never edit .env yourself).
-- [ ] T0.2 Confirm the v2 overlay is applied: `git status` clean, none of the files in scripts/migrate-v2.sh still
+- [x] T0.2 Confirm the v2 overlay is applied: `git status` clean, none of the files in scripts/migrate-v2.sh still
       exist, `$COMPOSE config -q` passes, `t1-baseline` tag exists. Spot-check 5 FINDINGS rows with `grep -n`.
       Write AUDIT.md (<= 40 lines).
-- [ ] T0.3 REPOMAP.md is shipped: check it against `ls app/src app/src/tools`; fix only if it's wrong.
-- [ ] T0.4 Baseline: `scripts/test.sh` (expect all pass) and the GPU gate
+- [x] T0.3 REPOMAP.md is shipped: check it against `ls app/src app/src/tools`; fix only if it's wrong.
+- [x] T0.4 Baseline: `scripts/test.sh` (expect all pass) and the GPU gate
       `docker run --rm --gpus all nvidia/cuda:12.4.0-base-ubuntu22.04 nvidia-smi`. 5 lines in AUDIT.md.
-- [ ] T0.5 List newer coder/general/vision model families in the Ollama library with sizes. Append options to
+- [x] T0.5 List newer coder/general/vision model families in the Ollama library with sizes. Append options to
       DECISIONS.md under D-010. Do not switch anything.
 Exit: user reads AUDIT.md and answers open questions.
 
