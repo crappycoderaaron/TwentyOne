@@ -3,7 +3,7 @@ Updated: 2026-10-09 (Phase 3 session)
 Phase: 2 - done (abfed99). Next: coder A/B bench, then Phase 3
 Last completed: Phase 2 (T2.1-T2.5), verify.sh 2 ALL PASS
 In progress: -
-Next action: user decides coder (BENCH.md D-010 A/B); Phase 3 waiting on user answer re T3.1b data + T3.2b screenshot
+Next action: user reviews branch agent/phase2-review (pushed, 5 commits over master) and merges; then adds exports to data/ -> Phase 3 (T3.1b, T3.2b)
 Blockers: -
 Hardware: RTX 4060 8188 MiB VRAM (634 used idle). RAM: 30 GiB (+8 GiB swap). Disk /home 390 GB free of 475. Docker 29.8.1, Compose v5.5.1. Running: twentyone_ollama, twentyone_ollama_embed (0.35.1, healthy)
 Active hardware profile: 8gb-32gb-ram (already set in .env by user; matches 30 GiB RAM). APP_UID/GID 1000/1000, APP_BIND 127.0.0.1
