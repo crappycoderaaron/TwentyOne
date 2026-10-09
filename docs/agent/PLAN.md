@@ -18,12 +18,12 @@ Do not rewrite [c] code to "improve" it; change it only when a check on this mac
 Exit: user reads AUDIT.md and answers open questions.
 
 ## Phase 1 - Backend + modular config
-- [c] T1.1 `ollama` (GPU via overlay) + `ollama-embed` (CPU) services, pinned 0.35.1, healthchecks, 127.0.0.1 ports.
-- [c] T1.2 config/*.yaml mounted read-only at /app/config; `src/settings.py` validates and merges the profile.
-- [c] T1.3 `src/llm.py`: role options, fallbacks, one-generation lock + queue timeout, timings.
-- [c] T1.4 `scripts/pull-models.sh` (+ `--check`). ASK the user before running it (coder is ~19 GB).
-- [c] T1.5 llama-cpp-python and models.py removed; one plain-Python Dockerfile; Chroma server/client pinned 1.5.9.
-- [ ] T1.6 `scripts/bench.sh` -> docs/agent/BENCH.md. Then the experiment:
+- [x] T1.1 `ollama` (GPU via overlay) + `ollama-embed` (CPU) services, pinned 0.35.1, healthchecks, 127.0.0.1 ports.
+- [x] T1.2 config/*.yaml mounted read-only at /app/config; `src/settings.py` validates and merges the profile.
+- [x] T1.3 `src/llm.py`: role options, fallbacks, one-generation lock + queue timeout, timings.
+- [x] T1.4 `scripts/pull-models.sh` (+ `--check`). ASK the user before running it (coder is ~19 GB).
+- [x] T1.5 llama-cpp-python and models.py removed; one plain-Python Dockerfile; Chroma server/client pinned 1.5.9.
+- [x] T1.6 `scripts/bench.sh` -> docs/agent/BENCH.md. Then the experiment:
       `OLLAMA_MAX_LOADED_MODELS=2 $COMPOSE up -d ollama && scripts/bench.sh --label "MAX_LOADED_MODELS=2"`.
       Apply the gate in D-005; if it fails, STOP and propose the fallback to the user.
 Check: `scripts/verify.sh 1`
