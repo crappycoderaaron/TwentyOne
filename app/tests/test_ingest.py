@@ -1,180 +1,122 @@
 import json
 
-import pytest
-
-import src.ingest as ingest
-from conftest import FakeCollection
-from src.ingest import CHUNK_OVERLAP, CHUNK_WORDS, chunk_text, process_source, robust_embed
+from src import ingest, rag
+from src.settings import get_settings
 
 
-def words(n, prefix="w"):
-    return " ".join(f"{prefix}{i}" for i in range(n))
+def _words(chunks):
+    return [w for c in chunks for w in c.split()]
 
 
-# ── chunk_text ──────────────────────────────────────────────
-
-@pytest.mark.parametrize("text, expected", [
-    ("", []),
-    ("   \n ", []),
-    ("short text", ["short text"]),
-])
-def test_chunk_text_small_inputs(text, expected):
-    assert chunk_text(text) == expected
-
-
-def test_chunk_text_exactly_chunk_size_is_one_chunk():
-    text = words(CHUNK_WORDS)
-    assert chunk_text(text) == [text]
+def test_chunks_cover_every_word_in_order():
+    text = " ".join(f"w{i}" for i in range(1000))
+    chunks = ingest.chunk_text(text, words=120, overlap=20, max_chars=1500)
+    seen = []
+    for c in chunks:
+        for w in c.split():
+            if not seen or int(w[1:]) > int(seen[-1][1:]):
+                seen.append(w)
+    assert seen == text.split()
+    assert all(len(c.split()) <= 120 for c in chunks)
 
 
-def test_chunk_text_overlaps_and_covers_every_word():
-    text = words(250)
-    chunks = chunk_text(text)
-    step = CHUNK_WORDS - CHUNK_OVERLAP
-    assert len(chunks) == 4                     # starts at 0, 80, 160, 240
-    assert all(len(c.split()) <= CHUNK_WORDS for c in chunks)
-    for a, b in zip(chunks, chunks[1:]):
-        assert a.split()[step:] == b.split()[:CHUNK_OVERLAP]
-    covered = {w for c in chunks for w in c.split()}
-    assert covered == set(text.split())
+def test_long_unbroken_token_is_split_not_truncated():
+    blob = "x" * 5000
+    chunks = ingest.chunk_text(f"start {blob} end", words=120, overlap=20, max_chars=1500)
+    assert all(len(c) <= 1500 for c in chunks)
+    assert "".join(_words(chunks)).count("x") >= 5000          # nothing lost
+    assert chunks[0].startswith("start") and chunks[-1].endswith("end")
 
 
-# ── robust_embed ────────────────────────────────────────────
-
-def failing_over(limit):
-    """embed_text stand-in that fails for text longer than `limit` chars."""
-    def embed(text):
-        if len(text) > limit:
-            raise RuntimeError("context overflow")
-        return [float(len(text))]
-    return embed
+def test_char_capped_windows_still_advance():
+    text = " ".join("y" * 100 for _ in range(300))           # 15 tokens fit in 1500 chars
+    chunks = ingest.chunk_text(text, words=120, overlap=20, max_chars=1500)
+    assert len(chunks) < 60                                    # was ~300 with a naive overlap
 
 
-def test_robust_embed_happy_path(monkeypatch):
-    monkeypatch.setattr(ingest, "embed_text", lambda t: [1.0])
-    assert robust_embed("  hello world  ") == [("hello world", [1.0])]
+def test_empty_text_gives_no_chunks():
+    assert ingest.chunk_text("   \n ", 120, 20, 1500) == []
 
 
-def test_robust_embed_blank_returns_nothing(monkeypatch):
-    monkeypatch.setattr(ingest, "embed_text", lambda t: pytest.fail("should not embed"))
-    assert robust_embed("   ") == []
+def test_ids_are_content_hashes():
+    a = ingest.chunk_id("doc:a.md", "same text")
+    assert a == ingest.chunk_id("doc:a.md", "same text")
+    assert a != ingest.chunk_id("doc:b.md", "same text")
+    assert a != ingest.chunk_id("doc:a.md", "other text")
 
 
-def test_robust_embed_splits_on_failure_at_whitespace(monkeypatch):
-    monkeypatch.setattr(ingest, "embed_text", failing_over(60))
-    text = words(30)                            # ~170 chars
-    pieces = robust_embed(text)
-    assert len(pieces) > 1
-    assert all(len(p) <= 60 for p, _ in pieces)
-    assert " ".join(p.strip() for p, _ in pieces).split() == text.split()
+def test_every_chunk_gets_its_own_record(fake_ollama, fake_chroma):
+    long_doc = " ".join(f"word{i}" for i in range(400))
+    r = ingest.ingest_items("documents", [ingest.Item(source="doc:long.md", text=long_doc)])
+    col = rag.collection("documents")
+    assert r["new"] == col.count() > 1                          # F7: no overwrite under one id
+    assert all(m["metadata"]["source"] == "doc:long.md" for m in col.rows.values())
 
 
-def test_robust_embed_gives_up_on_short_unembeddable_text(monkeypatch):
-    monkeypatch.setattr(ingest, "embed_text", failing_over(0))
-    assert robust_embed("x" * ingest.MIN_CHARS) == []
+def test_reingest_is_idempotent_and_prunes_changed_sources(fake_ollama, fake_chroma):
+    items = [ingest.Item(source="doc:a.md", text="alpha beta gamma"),
+             ingest.Item(source="doc:b.md", text="delta epsilon")]
+    assert ingest.ingest_items("documents", items, prune=True)["new"] == 2
+    again = ingest.ingest_items("documents", items, prune=True)
+    assert again == {"new": 0, "unchanged": 2, "pruned": 0}
+    items[0] = ingest.Item(source="doc:a.md", text="alpha beta CHANGED")
+    changed = ingest.ingest_items("documents", items, prune=True)
+    assert changed == {"new": 1, "unchanged": 1, "pruned": 1}
+    assert rag.collection("documents").count() == 2
 
 
-def test_robust_embed_splits_text_without_spaces_in_half(monkeypatch):
-    # e.g. a long base64 blob or minified line in a document
-    monkeypatch.setattr(ingest, "embed_text", failing_over(60))
-    text = "a" * 2500 + "b" * 2500
-    pieces = robust_embed(text)
-    assert "".join(p for p, _ in pieces) == text
-    assert len(pieces) <= 2 ** 7                # halving, not one char at a time
+def test_documents_use_document_prefix(fake_ollama, fake_chroma):
+    ingest.ingest_items("documents", [ingest.Item(source="doc:a.md", text="hello")])
+    body = [b for _, p, b in fake_ollama.calls if p == "/api/embed"][-1]
+    assert body["input"] == ["search_document: hello"]
 
 
-# ── process_source ──────────────────────────────────────────
-
-def test_process_source_adds_chunks_with_metadata(monkeypatch):
-    monkeypatch.setattr(ingest, "embed_text", lambda t: [0.5])
-    col = FakeCollection()
-    saved = process_source([({"source": "a"}, "one"), ({"source": "b"}, "two")],
-                           "doc", col, "Docs")
-    assert saved == 2
-    assert col.store == {
-        "doc-0": {"document": "one", "metadata": {"source": "a"}, "embedding": [0.5]},
-        "doc-1": {"document": "two", "metadata": {"source": "b"}, "embedding": [0.5]},
-    }
-
-
-def test_process_source_skips_existing_ids(monkeypatch):
-    monkeypatch.setattr(ingest, "embed_text", lambda t: [0.5])
-    col = FakeCollection()
-    items = [({"source": "a"}, "one"), ({"source": "b"}, "two")]
-    process_source(items, "doc", col, "Docs")
-    assert process_source(items, "doc", col, "Docs") == 0
-    assert col.upserts == ["doc-0", "doc-1"]
+def test_run_ingest_reads_all_sources(fake_ollama, fake_chroma):
+    s = get_settings()
+    s.paths.cleaned_dir.mkdir(parents=True)
+    (s.paths.cleaned_dir / "cleaned_conversations.json").write_text(json.dumps(
+        [{"user": "how do I fix module not found", "assistant": "run npm install"}]))
+    s.paths.documents_dir.mkdir(parents=True)
+    (s.paths.documents_dir / "notes.md").write_text("docker compose tips")
+    (s.paths.documents_dir / "sub").mkdir()
+    (s.paths.documents_dir / "sub" / "deep.txt").write_text("nested note")
+    (s.paths.documents_dir / "image.png").write_bytes(b"\x89PNG")
+    s.paths.issues_file.parent.mkdir(parents=True)
+    s.paths.issues_file.write_text(
+        '{"error": "CORS blocked", "cause": "no middleware", "fix": "app.use(cors())"}\nnot json\n')
+    report = ingest.run_ingest()
+    assert report["conversations"]["new"] == 1
+    assert report["documents"]["new"] == 2
+    assert report["coding_issues"]["new"] == 1 and report["coding_issues"]["invalid_lines"] == [2]
+    sources = {r["metadata"]["source"] for r in rag.collection("documents").rows.values()}
+    assert sources == {"doc:notes.md", "doc:sub/deep.txt"}
 
 
-def test_process_source_keeps_every_piece_of_a_split_chunk(monkeypatch):
-    monkeypatch.setattr(ingest, "embed_text", failing_over(60))
-    col = FakeCollection()
-    saved = process_source([({"source": "a"}, words(30))], "doc", col, "Docs")
-    # the returned count should match what is actually stored
-    assert saved == len(col.store)
+def test_ingest_issue_adds_one_entry_without_pruning(fake_ollama, fake_chroma):
+    s = get_settings()
+    s.paths.issues_file.parent.mkdir(parents=True)
+    s.paths.issues_file.write_text('{"error": "e1", "cause": "c1", "fix": "f1"}\n')
+    ingest.run_ingest(["coding_issues"])
+    r = ingest.ingest_issue({"error": "e2", "cause": "c2", "fix": "f2"})
+    assert r == {"new": 1, "unchanged": 0, "pruned": 0}
+    assert rag.collection("coding_issues").count() == 2
 
 
-# ── run_ingest ──────────────────────────────────────────────
-
-@pytest.fixture
-def sources(tmp_path, monkeypatch, fake_chroma):
-    monkeypatch.setattr(ingest, "CONVERSATIONS_FILE", tmp_path / "cleaned_conversations.json")
-    monkeypatch.setattr(ingest, "DOCUMENTS_DIR", tmp_path / "documents")
-    monkeypatch.setattr(ingest, "ISSUES_FILE", tmp_path / "log.jsonl")
-    monkeypatch.setattr(ingest, "get_chroma", lambda: fake_chroma)
-    monkeypatch.setattr(ingest, "embed_text", lambda t: [0.0])
-    return tmp_path
-
-
-def test_run_ingest_with_no_sources(sources, fake_chroma):
-    assert ingest.run_ingest() == {"conversations": 0, "documents": 0, "coding_issues": 0}
+def test_retrieve_filters_weak_matches_and_uses_query_prefix(fake_ollama, fake_chroma):
+    ingest.ingest_items("coding_issues", [
+        ingest.Item(source="coding_issues_log", text="Error: module not found express\nFix: npm install"),
+        ingest.Item(source="coding_issues_log", text="Error: kubernetes pod pending\nFix: add node")])
+    r = rag.retrieve("module not found express")
+    assert r.found and "npm install" in r.context and "kubernetes" not in r.context
+    assert r.hits[0]["kind"] == "coding_issues"
+    assert fake_ollama.calls[-1][2]["input"] == ["search_query: module not found express"]
+    assert not rag.retrieve("completely unrelated banana smoothie").found
 
 
-def test_run_ingest_reads_all_sources(sources, fake_chroma):
-    (sources / "cleaned_conversations.json").write_text(json.dumps([
-        {"user": "hi", "assistant": "hello"},
-        {"user": "bye", "assistant": "ciao"},
-    ]))
-    docs = sources / "documents"
-    docs.mkdir()
-    (docs / "notes.md").write_text("markdown notes")
-    (docs / "readme.TXT").write_text("text notes")
-    (docs / "image.png").write_bytes(b"\x89PNG")
-    (sources / "log.jsonl").write_text(
-        json.dumps({"error": "E", "cause": "C", "fix": "F"}) + "\n"
-        "\n"
-        "not json\n"
-    )
-
-    assert ingest.run_ingest() == {"conversations": 2, "documents": 2, "coding_issues": 1}
-
-    conv = fake_chroma.collections["conversations"].store
-    assert conv["conv-0"]["document"] == "Q: hi\nA: hello"
-    assert conv["conv-1"]["metadata"] == {"source": "conversation_history", "pair_index": 1}
-
-    doc_sources = {v["metadata"]["source"] for v in fake_chroma.collections["documents"].store.values()}
-    assert doc_sources == {"notes.md", "readme.TXT"}
-
-    issue = fake_chroma.collections["coding_issues"].store["issue-0"]
-    assert issue["document"] == "Error: E\nCause: C\nFix: F"
-
-
-def test_run_ingest_is_incremental(sources, fake_chroma):
-    log = sources / "log.jsonl"
-    log.write_text(json.dumps({"error": "E1", "cause": "C", "fix": "F"}) + "\n")
-    assert ingest.run_ingest()["coding_issues"] == 1
-    with log.open("a") as f:
-        f.write(json.dumps({"error": "E2", "cause": "C", "fix": "F"}) + "\n")
-    assert ingest.run_ingest()["coding_issues"] == 1
-    assert len(fake_chroma.collections["coding_issues"].store) == 2
-
-
-def test_run_ingest_picks_up_new_document_added_before_existing_ones(sources, fake_chroma):
-    docs = sources / "documents"
-    docs.mkdir()
-    (docs / "b.md").write_text("bravo")
-    ingest.run_ingest()
-    (docs / "a.md").write_text("alpha")
-    ingest.run_ingest()
-    stored = {v["document"] for v in fake_chroma.collections["documents"].store.values()}
-    assert stored == {"alpha", "bravo"}
+def test_retrieve_survives_chroma_outage(fake_ollama):
+    class Down:
+        def get_or_create_collection(self, **_):
+            raise ConnectionError("chroma down")
+    rag.reset_client(Down())
+    r = rag.retrieve("anything")
+    assert not r.found and "chroma down" in r.error

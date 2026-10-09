@@ -1,10 +1,22 @@
+# personal data and generated state - never committed
 data/
 cleaned/
 rag/chroma/
 rag/documents/
 workspace/
+logs/
 .env
+.env.*
+!.env.example
+
+# host-side tooling that must not end up in the repo (Docker-only project)
+.venv/
+venv/
 __pycache__/
 *.pyc
+.pytest_cache/
+
+# models (they live in Docker volumes now)
 *.gguf
+
 .DS_Store

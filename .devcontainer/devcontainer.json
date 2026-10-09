@@ -1,43 +1,16 @@
 {
-  "name": "TwentyOne Dev",
+  // Editing environment for VS Code / JetBrains dev containers: Python 3.12 + the app's packages,
+  // so code completion works without installing Python on the host. The running stack is still docker compose.
+  "name": "TwentyOne dev",
   "build": {
     "dockerfile": "Dockerfile",
-    "context": ".."
+    "context": "../app"
   },
-
-  // Mount your host models folder read-only so you can test locally
-  "mounts": [
-    "source=${localEnv:HOME}/models,target=/models,type=bind,readonly"
-  ],
-
-  // Forward the app port so you can hit localhost:7000 from your browser
-  "forwardPorts": [7000, 8000],
-
-  // These run once after the container is created
-  "postCreateCommand": "pip install -r /workspace/app/requirements.txt",
-
-  // VS Code extensions — ignored by Rider but harmless
+  "remoteUser": "dev",
   "customizations": {
     "vscode": {
-      "extensions": [
-        "ms-python.python",
-        "ms-python.pylance",
-        "ms-azuretools.vscode-docker",
-        "redhat.vscode-yaml"
-      ],
-      "settings": {
-        "python.defaultInterpreterPath": "/usr/local/bin/python",
-        "python.formatting.provider": "black",
-        "editor.formatOnSave": true
-      }
+      "extensions": ["ms-python.python", "ms-azuretools.vscode-docker", "redhat.vscode-yaml"],
+      "settings": {"python.defaultInterpreterPath": "/usr/local/bin/python"}
     }
-  },
-
-  // Rider settings
-  "jetbrains": {
-    "backend": "Rider"
-  },
-
-  // Run as non-root so file permissions match your host user
-  "remoteUser": "vscode"
+  }
 }

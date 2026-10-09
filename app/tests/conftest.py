@@ -1,75 +1,49 @@
-import sys
-import types
-from unittest.mock import MagicMock
+"""Every test gets its own temp workspace/logs and a fresh settings load from the real config/ files."""
+from pathlib import Path
 
 import pytest
 
-# Stub the heavy native deps before any src module is imported, so tests
-# never need a GPU, model files or a Chroma server.
-llama_cpp = types.ModuleType("llama_cpp")
-llama_cpp.Llama = MagicMock(name="Llama")
-sys.modules.setdefault("llama_cpp", llama_cpp)
-
-chromadb = types.ModuleType("chromadb")
-chromadb.HttpClient = MagicMock(name="HttpClient")
-sys.modules.setdefault("chromadb", chromadb)
+HERE = Path(__file__).resolve()
 
 
-class FakeCollection:
-    """In-memory stand-in for a Chroma collection."""
-
-    def __init__(self, query_docs=None):
-        self.store = {}
-        self.upserts = []
-        self.query_docs = query_docs or []
-
-    def get(self):
-        return {"ids": list(self.store)}
-
-    def upsert(self, ids, documents, metadatas, embeddings):
-        self.upserts.append(ids[0])
-        self.store[ids[0]] = {"document": documents[0], "metadata": metadatas[0],
-                              "embedding": embeddings[0]}
-
-    def query(self, query_embeddings, n_results):
-        return {"documents": [self.query_docs[:n_results]]}
+def _config_dir() -> Path:
+    for candidate in (Path("/app/config"), HERE.parents[2] / "config", HERE.parents[1] / "config"):
+        if (candidate / "models.yaml").is_file():
+            return candidate
+    raise RuntimeError("config/ not found (mount it at /app/config)")
 
 
-class FakeChroma:
-    """In-memory stand-in for chromadb.HttpClient."""
-
-    def __init__(self):
-        self.collections = {}
-
-    def get_or_create_collection(self, name):
-        return self.collections.setdefault(name, FakeCollection())
-
-    def get_collection(self, name):
-        if name not in self.collections:
-            raise ValueError(f"Collection {name} does not exist")
-        return self.collections[name]
-
-
-class FakeModel:
-    """Stand-in for a llama_cpp.Llama chat model."""
-
-    def __init__(self, content="fake answer"):
-        self.content = content
-        self.calls = []
-
-    def create_chat_completion(self, **kwargs):
-        self.calls.append(kwargs)
-        return {"choices": [{"message": {"content": self.content}}]}
+@pytest.fixture(autouse=True)
+def isolated_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("CONFIG_DIR", str(_config_dir()))
+    monkeypatch.delenv("TWENTYONE_PROFILE", raising=False)
+    for name, sub in (("WORKSPACE_DIR", "workspace"), ("LOG_DIR", "logs"), ("DATA_DIR", "data"),
+                      ("CLEANED_DIR", "cleaned"), ("DOCUMENTS_DIR", "documents")):
+        monkeypatch.setenv(name, str(tmp_path / sub))
+    monkeypatch.setenv("ISSUES_FILE", str(tmp_path / "coding_issues" / "log.jsonl"))
+    monkeypatch.setenv("OLLAMA_URL", "http://ollama.test")
+    monkeypatch.setenv("OLLAMA_EMBED_URL", "http://embed.test")
+    from src import llm, rag, settings
+    settings.reload_settings()
+    yield tmp_path
+    llm.set_transport(None)
+    rag.reset_client(None)
+    settings.get_settings.cache_clear()
 
 
 @pytest.fixture
-def workspace(tmp_path, monkeypatch):
-    ws = tmp_path / "workspace"
-    ws.mkdir()
-    monkeypatch.setattr("src.tools.file_tool.WORKSPACE_DIR", ws)
-    return ws
+def fake_ollama():
+    from src import llm
+    from tests.fakes import FakeOllama
+    fake = FakeOllama()
+    llm.set_transport(fake.transport())
+    return fake
 
 
 @pytest.fixture
 def fake_chroma():
-    return FakeChroma()
+    from src import rag
+    from tests.fakes import FakeChroma
+    fake = FakeChroma()
+    rag.reset_client(fake)
+    return fake

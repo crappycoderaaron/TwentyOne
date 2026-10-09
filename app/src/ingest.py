@@ -1,118 +1,172 @@
+"""Ingestion into the *_v2 Chroma collections (T3.1).
+
+- ids are content hashes of (source, chunk), so re-running never duplicates and never overwrites a different chunk (F7)
+- every chunk gets its own record; long unbroken tokens are hard-split instead of truncated (F8)
+- documents are embedded with the nomic `search_document:` prefix, in batches (F9)
+- with rag.prune_stale, chunks whose source text changed or disappeared are removed on a full run
+"""
+from __future__ import annotations
+
+import hashlib
 import json
+import logging
+from dataclasses import dataclass, field
 from pathlib import Path
-from tqdm import tqdm
-from src.rag import embed_text, get_chroma
 
-CONVERSATIONS_FILE = Path("/app/cleaned/cleaned_conversations.json")
-DOCUMENTS_DIR      = Path("/app/rag/documents")
-ISSUES_FILE        = Path("/app/rag/coding_issues/log.jsonl")
+from src import llm, rag
+from src.settings import get_settings
 
-CHUNK_WORDS   = 100
-CHUNK_OVERLAP = 20
-MIN_CHARS     = 40
+log = logging.getLogger("twentyone.ingest")
+
+DOC_SUFFIXES = {".txt", ".md", ".pdf"}
 
 
-def chunk_text(text: str) -> list[str]:
-    words = text.split()
-    if len(words) <= CHUNK_WORDS:
-        return [text] if text.strip() else []
-    chunks, start = [], 0
-    while start < len(words):
-        chunks.append(" ".join(words[start:start + CHUNK_WORDS]))
-        start += CHUNK_WORDS - CHUNK_OVERLAP
+@dataclass
+class Item:
+    source: str                       # stable key, e.g. "doc:notes/setup.md" or "coding_issues_log"
+    text: str
+    meta: dict = field(default_factory=dict)
+
+
+def chunk_text(text: str, words: int, overlap: int, max_chars: int) -> list[str]:
+    """Split into overlapping word windows capped by both word count and characters. Never drops text."""
+    tokens: list[str] = []
+    for tok in text.split():
+        if len(tok) > max_chars:
+            tokens.extend(tok[i:i + max_chars] for i in range(0, len(tok), max_chars))
+        else:
+            tokens.append(tok)
+    chunks: list[str] = []
+    i, n = 0, len(tokens)
+    while i < n:
+        j, length = i, 0
+        while j < n and (j - i) < words:
+            add = len(tokens[j]) + (1 if j > i else 0)
+            if j > i and length + add > max_chars:
+                break
+            length += add
+            j += 1
+        chunks.append(" ".join(tokens[i:j]))
+        if j >= n:
+            break
+        # overlap never exceeds half the window, so short (char-capped) windows still advance quickly
+        i = j - min(overlap, (j - i) // 2)
     return chunks
 
 
-def robust_embed(text: str) -> list[tuple[str, list]]:
-    text = text.strip()
-    if not text:
+def chunk_id(source: str, chunk: str) -> str:
+    return hashlib.sha256(f"{source}\x00{chunk}".encode("utf-8")).hexdigest()[:32]
+
+
+def _batched(seq, size):
+    for i in range(0, len(seq), size):
+        yield seq[i:i + size]
+
+
+def ingest_items(kind: str, items: list[Item], *, prune: bool = False) -> dict:
+    s = get_settings()
+    cfg = s.rag
+    col = rag.collection(kind)
+    records: dict[str, tuple[str, dict]] = {}
+    per_source: dict[str, set[str]] = {}
+    for item in items:
+        per_source.setdefault(item.source, set())
+        for chunk in chunk_text(item.text, cfg.chunk_words, cfg.chunk_overlap, cfg.max_chunk_chars):
+            cid = chunk_id(item.source, chunk)
+            per_source[item.source].add(cid)
+            meta = {"source": item.source, "kind": kind}
+            meta.update({k: v for k, v in item.meta.items() if isinstance(v, (str, int, float, bool))})
+            records[cid] = (chunk, meta)
+
+    ids = list(records)
+    existing: set[str] = set()
+    for batch in _batched(ids, 500):
+        existing.update(col.get(ids=batch, include=[])["ids"])
+    new_ids = [i for i in ids if i not in existing]
+
+    batch_size = s.role("embed").batch_size
+    for batch in _batched(new_ids, batch_size):
+        texts = [records[i][0] for i in batch]
+        vectors = llm.embed(texts, "document")
+        col.upsert(ids=batch, documents=texts, metadatas=[records[i][1] for i in batch], embeddings=vectors)
+
+    pruned = 0
+    if prune:
+        for source, keep in per_source.items():
+            have = col.get(where={"source": source}, include=[])["ids"]
+            stale = [i for i in have if i not in keep]
+            for batch in _batched(stale, 500):
+                col.delete(ids=batch)
+            pruned += len(stale)
+    log.info("%s: %d new, %d unchanged, %d pruned", kind, len(new_ids), len(existing), pruned)
+    return {"new": len(new_ids), "unchanged": len(existing), "pruned": pruned}
+
+
+def issue_text(entry: dict) -> str:
+    return f"Error: {entry.get('error', '')}\nCause: {entry.get('cause', '')}\nFix: {entry.get('fix', '')}"
+
+
+def load_conversations(path: Path) -> list[Item]:
+    if not path.is_file():
         return []
-    try:
-        return [(text, embed_text(text))]
-    except Exception:
-        if len(text) <= MIN_CHARS:
-            return []
-        mid = len(text) // 2
-        sp = text.rfind(" ", 0, mid) or mid
-        return robust_embed(text[:sp]) + robust_embed(text[sp:])
+    pairs = json.loads(path.read_text(encoding="utf-8"))
+    return [Item(source="conversations", text=f"Q: {p['user']}\nA: {p['assistant']}")
+            for p in pairs if p.get("user") and p.get("assistant")]
 
 
-def get_existing_ids(collection) -> set:
-    try:
-        return set(collection.get()["ids"])
-    except Exception:
-        return set()
+def _read_document(path: Path) -> str:
+    if path.suffix.lower() == ".pdf":
+        from pypdf import PdfReader
+        return "\n".join(page.extract_text() or "" for page in PdfReader(str(path)).pages)
+    return path.read_text(encoding="utf-8", errors="ignore")
 
 
-def process_source(items, id_prefix, collection, label) -> int:
-    existing = get_existing_ids(collection)
-    to_add = []
-    counter = 0
-    for meta, text in items:
-        for chunk in chunk_text(text):
-            cid = f"{id_prefix}-{counter}"
-            counter += 1
-            if cid not in existing:
-                to_add.append((cid, chunk, meta))
-    if not to_add:
-        print(f"{label}: up to date.")
-        return 0
-    saved = 0
-    with tqdm(total=len(to_add), desc=label, unit="chunk") as pbar:
-        for cid, chunk, meta in to_add:
-            for text_piece, embedding in robust_embed(chunk):
-                collection.upsert(ids=[cid], documents=[text_piece],
-                                  metadatas=[meta], embeddings=[embedding])
-                saved += 1
-            pbar.update(1)
-    print(f"{label}: saved {saved} chunks.")
-    return saved
-
-
-def run_ingest() -> dict:
-    client = get_chroma()
-    results = {}
-
-    if CONVERSATIONS_FILE.exists():
-        pairs = json.loads(CONVERSATIONS_FILE.read_text(encoding="utf-8"))
-        items = [({"source": "conversation_history", "pair_index": i},
-                  f"Q: {p['user']}\nA: {p['assistant']}")
-                 for i, p in enumerate(pairs)]
-        results["conversations"] = process_source(
-            items, "conv", client.get_or_create_collection("conversations"),
-            "Conversations")
-    else:
-        results["conversations"] = 0
-
-    doc_items = []
-    if DOCUMENTS_DIR.exists():
-        for f in DOCUMENTS_DIR.glob("*"):
-            if f.suffix.lower() in (".txt", ".md"):
-                doc_items.append(({"source": f.name},
-                                  f.read_text(encoding="utf-8", errors="ignore")))
-            elif f.suffix.lower() == ".pdf":
-                from pypdf import PdfReader
-                text = "\n".join(p.extract_text() or ""
-                                 for p in PdfReader(str(f)).pages)
-                doc_items.append(({"source": f.name}, text))
-    results["documents"] = process_source(
-        doc_items, "doc", client.get_or_create_collection("documents"), "Documents")
-
-    issue_items = []
-    if ISSUES_FILE.exists():
-        for i, line in enumerate(ISSUES_FILE.read_text(encoding="utf-8").splitlines()):
-            if not line.strip():
-                continue
+def load_documents(root: Path) -> list[Item]:
+    if not root.is_dir():
+        return []
+    items = []
+    for path in sorted(root.rglob("*")):
+        if path.is_file() and path.suffix.lower() in DOC_SUFFIXES:
             try:
-                e = json.loads(line)
-                text = (f"Error: {e.get('error','')}\n"
-                        f"Cause: {e.get('cause','')}\n"
-                        f"Fix: {e.get('fix','')}")
-                issue_items.append(({"source": "coding_issues_log"}, text))
-            except json.JSONDecodeError:
-                print(f"  WARNING: line {i+1} is not valid JSON")
-    results["coding_issues"] = process_source(
-        issue_items, "issue", client.get_or_create_collection("coding_issues"),
-        "Coding issues")
+                rel = path.relative_to(root).as_posix()
+                items.append(Item(source=f"doc:{rel}", text=_read_document(path), meta={"file": rel}))
+            except Exception as exc:
+                log.warning("skipping %s: %s", path, exc)
+    return items
 
-    return results
+
+def load_issues(path: Path) -> tuple[list[Item], list[int]]:
+    """Return items plus the 1-based line numbers that were not valid JSON."""
+    if not path.is_file():
+        return [], []
+    items, bad = [], []
+    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            items.append(Item(source="coding_issues_log", text=issue_text(json.loads(line))))
+        except (json.JSONDecodeError, AttributeError):
+            bad.append(n)
+    return items, bad
+
+
+def run_ingest(only: list[str] | None = None) -> dict:
+    s = get_settings()
+    prune = s.rag.prune_stale
+    report: dict = {}
+    if not only or "conversations" in only:
+        report["conversations"] = ingest_items(
+            "conversations", load_conversations(s.paths.cleaned_dir / "cleaned_conversations.json"), prune=prune)
+    if not only or "documents" in only:
+        report["documents"] = ingest_items("documents", load_documents(s.paths.documents_dir), prune=prune)
+    if not only or "coding_issues" in only:
+        items, bad = load_issues(s.paths.issues_file)
+        report["coding_issues"] = ingest_items("coding_issues", items, prune=prune)
+        if bad:
+            report["coding_issues"]["invalid_lines"] = bad
+    return report
+
+
+def ingest_issue(entry: dict) -> dict:
+    """Index one new coding issue only (T3.4) - no full re-ingest, no pruning."""
+    return ingest_items("coding_issues", [Item(source="coding_issues_log", text=issue_text(entry))], prune=False)

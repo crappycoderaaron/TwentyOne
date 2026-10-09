@@ -1,0 +1,4 @@
+# RTX 4060 8 GB + >= 32 GB system RAM: full plan (MoE coder/reasoner, rest in RAM).
+roles:
+  coder:    {num_ctx: 16384}
+  reasoner: {num_ctx: 16384}

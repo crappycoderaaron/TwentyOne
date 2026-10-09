@@ -1,7 +1,10 @@
-fastapi
-uvicorn[standard]
-chromadb-client
-pypdf
-tqdm
-python-multipart
-pydantic
+fastapi==0.142.2
+uvicorn[standard]==0.54.0
+httpx==0.28.1
+pydantic==2.13.5
+pyyaml==6.0.3
+pypdf==6.19.0
+python-multipart==0.0.32
+# must match the chromadb/chroma server image tag in docker-compose.yml
+chromadb-client==1.5.9
+pytest==9.1.1

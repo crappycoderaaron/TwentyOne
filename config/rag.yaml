@@ -1,0 +1,13 @@
+# Retrieval settings. Collections are *_v2: the old llama.cpp-era collections are left untouched (T3.1).
+collections:
+  conversations: conversations_v2
+  documents: documents_v2
+  coding_issues: coding_issues_v2
+distance: cosine
+top_k: 3                    # per collection
+max_distance: 0.55          # cosine distance; weaker matches are dropped so vague prompts don't drag in unrelated memory
+max_context_chars: 6000     # cap on retrieved text added to a prompt
+chunk_words: 120
+chunk_overlap: 20
+max_chunk_chars: 1500       # long unbroken tokens (minified code, URLs) are hard-split so nothing is truncated
+prune_stale: true           # on full ingest, remove chunks whose source text no longer exists

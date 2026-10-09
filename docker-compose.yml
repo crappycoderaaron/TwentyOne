@@ -1,32 +1,91 @@
-services:
+# Base stack, identical on every machine. Add ONE GPU overlay:
+#   docker compose -f docker-compose.yml -f docker-compose.nvidia.yml up -d   (Linux or Windows WSL2, NVIDIA)
+#   docker compose -f docker-compose.yml -f docker-compose.amd.yml up -d      (Linux, AMD ROCm)
+#   docker compose -f docker-compose.yml -f docker-compose.cpu.yml up -d      (no GPU)
+# scripts/up.sh picks the overlay from TWENTYONE_GPU in .env.
+name: twentyone
 
+services:
   chromadb:
-    image: chromadb/chroma:latest
+    image: chromadb/chroma:1.5.9          # pinned to match chromadb-client in app/requirements.txt
     container_name: twentyone_chroma
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     volumes:
-      - ./rag/chroma:/chroma/chroma
+      - ./rag/chroma:/data                # Chroma 1.x persists to /data (the old /chroma/chroma mount stored nothing)
     environment:
-      IS_PERSISTENT: "TRUE"
-      PERSIST_DIRECTORY: /chroma/chroma
       ANONYMIZED_TELEMETRY: "FALSE"
 
-  # Run once to download all models into the named volume:
-  # docker compose --profile download run --rm downloader
-  downloader:
-    image: python:3.12-slim
-    container_name: twentyone_downloader
+  ollama:                                 # chat + vision models; the GPU overlay attaches the GPU here
+    image: ollama/ollama:0.35.1
+    container_name: twentyone_ollama
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:11434:11434"           # host-only, for debugging
     volumes:
-      - models:/models
-      - ./scripts/download_models.sh:/download_models.sh:ro
-    env_file:
-      - .env
-    profiles:
-      - download
-    command: bash /download_models.sh
+      - ollama_data:/root/.ollama
+    environment:
+      OLLAMA_MAX_LOADED_MODELS: "${OLLAMA_MAX_LOADED_MODELS:-1}"
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_KEEP_ALIVE: "5m"
+      OLLAMA_FLASH_ATTENTION: "1"
+      OLLAMA_KV_CACHE_TYPE: "${OLLAMA_KV_CACHE_TYPE:-q8_0}"
+    healthcheck:
+      test: ["CMD", "ollama", "list"]     # the image has no curl
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  ollama-embed:                           # embeddings only, CPU, always loaded (D-011)
+    image: ollama/ollama:0.35.1
+    container_name: twentyone_ollama_embed
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:11435:11434"
+    volumes:
+      - ollama_embed_data:/root/.ollama
+    environment:
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_NUM_PARALLEL: "2"
+      OLLAMA_KEEP_ALIVE: "-1"
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  app:
+    build: ./app
+    image: twentyone-app
+    container_name: twentyone_app
+    restart: unless-stopped
+    user: "${APP_UID:-1000}:${APP_GID:-1000}"   # files the AI writes in ./workspace belong to you, not root
+    depends_on:
+      ollama:
+        condition: service_healthy
+      ollama-embed:
+        condition: service_healthy
+      chromadb:
+        condition: service_started
+    ports:
+      - "${APP_BIND:-127.0.0.1}:7000:7000"     # the API can write files: keep it off the LAN unless you mean it
+    volumes:
+      - ./config:/app/config:ro
+      - ./rag/documents:/app/rag/documents:ro
+      - ./rag/coding_issues:/app/rag/coding_issues
+      - ./data:/app/data:ro
+      - ./cleaned:/app/cleaned
+      - ./workspace:/app/workspace
+      - ./logs:/app/logs
+    environment:
+      CONFIG_DIR: /app/config
+      TWENTYONE_PROFILE: "${TWENTYONE_PROFILE:-}"
 
 volumes:
-  models:
-    name: twentyone_models
+  ollama_data:
+    name: twentyone_ollama
+  ollama_embed_data:
+    name: twentyone_ollama_embed
