@@ -37,3 +37,16 @@ Measured with `POST /warm?role=` alternating coder <-> router, wall time, 5 runs
 coder load after router 4.6-5.7 s · router load after coder 2.8-3.4 s.
 => classifier ON costs about 8 s extra on every *ambiguous* prompt while the coder (or reasoner) is resident
 (router load + reload of the big model). Rule-matched and override prompts pay nothing.
+
+## Coder A/B + reasoner (D-010) - 2026-10-09, OLLAMA_MAX_LOADED_MODELS=1
+Direct Ollama `/api/chat`, same merge_intervals prompt, num_ctx 16384, temp 0.2; cold run 256 tokens, warm run up to 1024 tokens.
+RAM from `free -g` right after the cold load (30 GiB total; weights are mmapped, so they show as cache, not "used").
+
+| model | role | think | cold wall s | load s | gen tok/s | prompt tok/s | size GB | VRAM GB | RAM used/cache/avail GB | code test |
+|---|---|---|---|---|---|---|---|---|---|---|
+| qwen3-coder:30b | coder (current) | off | 15.5-16.5 | 9.1-10.3 | 44.6-45.1 | 1555-1601 | 19.7 | 6.3-6.4 | 4-5 / 25 / 25 | pass |
+| qwen3.6:35b-a3b-coding | coder candidate | off | 39.5 | 25.8 | 73.1 | 582 | 22.5 | 5.2 | 6 / 24 / 24 | pass |
+| qwen3:30b | reasoner | on | 15.7 | 9.3 | 44.2 | 1682 | 19.7 | 6.3 | 4 / - / 25 | pass |
+
+Code test = the model's own merge_intervals run on 3 inputs in the app container (all correct). Swap stayed 0-1 GB.
+Candidate: +62% generation speed, but 2.5x slower cold load and ~2.7x slower prompt processing (matters for long RAG/file context).
