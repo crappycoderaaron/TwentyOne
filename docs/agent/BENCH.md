@@ -31,3 +31,9 @@ Not pulled, skipped: reasoner
 Embeddings (CPU instance): {'chunks': 64, 'seconds': 0.48, 'chunks_per_s': 133.2}
 
 Gate D-005 (coder >= 8.0 tok/s): PASS (46.0 tok/s)
+
+## Router swap cost (T2.5) - 2026-10-09, OLLAMA_MAX_LOADED_MODELS=1
+Measured with `POST /warm?role=` alternating coder <-> router, wall time, 5 runs:
+coder load after router 4.6-5.7 s · router load after coder 2.8-3.4 s.
+=> classifier ON costs about 8 s extra on every *ambiguous* prompt while the coder (or reasoner) is resident
+(router load + reload of the big model). Rule-matched and override prompts pay nothing.

@@ -80,6 +80,6 @@ thresholds:
 tie_break: [coder, reasoner, light]          # ambiguous and no classifier -> first of the tied roles in this order
 
 classifier:                                  # asks the `router` role to pick, JSON-schema constrained
-  enabled: false                             # enable only after BENCH.md shows the model-swap cost is acceptable
+  enabled: true                              # enabled 2026-10-09 by user (T2.5): ~8 s swap cost on ambiguous prompts only, see BENCH.md
   only_when_ambiguous: true
   timeout_s: 8

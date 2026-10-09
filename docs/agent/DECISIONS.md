@@ -44,3 +44,6 @@
   Always bump the two Chroma pins together.
 - D-018 2026-10-07 ACCEPTED Project builder: plan writes only workspace/.plans/<id>.json; approve generates one file per model call in a
   background thread and saves the manifest after every file; files that existed before the plan are never overwritten unless overwrite=true.
+- D-018 2026-10-09 ACCEPTED Router classifier ON (routing.yaml classifier.enabled: true), user decision at T2.5.
+  Cost: ~8 s extra only on tied/ambiguous prompts while a big model is resident (BENCH.md "Router swap cost").
+  Verified: "refactor the architecture" (coder 2 = reasoner 2) -> classifier picked reasoner.

@@ -29,11 +29,11 @@ Exit: user reads AUDIT.md and answers open questions.
 Check: `scripts/verify.sh 1`
 
 ## Phase 2 - Router
-- [c] T2.1 `src/router.py` (override > image > rules > classifier > tie_break), logs/routing.jsonl.
-- [c] T2.2 `/ask` uses the chosen role; returns role, model, reason, fallback_from, sources, timings.
-- [c] T2.3 tests/test_router.py: 31-prompt table.
-- [c] T2.4 `/warm?role=`; generation queue with timeout (HTTP 503 when busy).
-- [ ] T2.5 From BENCH.md, report the router-model swap cost and ASK whether to set `classifier.enabled: true`.
+- [x] T2.1 `src/router.py` (override > image > rules > classifier > tie_break), logs/routing.jsonl.
+- [x] T2.2 `/ask` uses the chosen role; returns role, model, reason, fallback_from, sources, timings.
+- [x] T2.3 tests/test_router.py: 31-prompt table.
+- [x] T2.4 `/warm?role=`; generation queue with timeout (HTTP 503 when busy).
+- [x] T2.5 From BENCH.md, report the router-model swap cost and ASK whether to set `classifier.enabled: true`.
 Check: `scripts/verify.sh 2`
 
 ## Phase 3 - Memory and files
