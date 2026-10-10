@@ -1,0 +1,8 @@
+# Project builder (two-pass: plan -> approve -> one file per model call).
+role: coder
+max_files: 25
+max_file_chars: 40000
+max_attempts: 3             # first try + 2 retries per plan / per file (T4.3)
+file_num_predict: 6144      # max tokens the model may generate for one file
+context_chars: 6000         # already-written files shown to the model for consistency
+plans_dir: .plans           # inside the workspace

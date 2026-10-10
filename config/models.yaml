@@ -1,0 +1,55 @@
+# Role registry. Code asks for a ROLE; this file decides the model.
+# Swap a model: edit one line here (or in your profile), then run scripts/pull-models.sh. No code change.
+backend:
+  type: ollama
+  base_url: http://ollama:11434              # GPU instance: chat/vision models only
+  embed_base_url: http://ollama-embed:11434  # CPU instance: embeddings only, so RAG never evicts a chat model (D-011)
+  connect_timeout_s: 10
+  request_timeout_s: 600                     # a cold 19 GB load plus a long answer can take minutes
+  queue_timeout_s: 900                       # max wait for the single generation slot before HTTP 503 (T2.4)
+  keep_alive: 5m                             # how long a chat model stays loaded after its last use
+
+profile: 8gb-32gb-ram                        # default; TWENTYONE_PROFILE in .env overrides it per machine (D-013)
+
+roles:
+  router:
+    model: qwen3:4b-instruct-2507-q4_K_M     # plain `qwen3:4b` is the thinking-only 2507 build (checked 2026-10-07)
+    num_ctx: 2048
+    temperature: 0.0
+    pull: now
+  light:
+    model: qwen3:8b                          # hybrid model: `think: false` turns reasoning off
+    num_ctx: 8192
+    temperature: 0.6
+    think: false
+    pull: now
+  coder:
+    model: qwen3-coder:30b                   # MoE, ~3.3B active, ~19 GB: most of it lives in system RAM
+    num_ctx: 16384
+    temperature: 0.2
+    pull: now
+  reasoner:
+    model: qwen3:30b                         # verify with `ollama show` after pulling (D-010)
+    num_ctx: 16384
+    temperature: 0.6
+    think: true
+    pull: ask                                # ~19 GB: asks before downloading
+  vision:
+    model: qwen3-vl:4b-instruct              # plain `qwen3-vl:4b` is the thinking build (slower for screenshots)
+    num_ctx: 8192                            # one screenshot can use 1-2.5K tokens
+    temperature: 0.2
+    pull: ask                                # ~3.3 GB
+  embed:
+    model: nomic-embed-text
+    keep_alive: -1                           # stays loaded on the CPU instance
+    prefix_query: "search_query: "
+    prefix_document: "search_document: "
+    batch_size: 32
+    pull: now
+
+fallbacks:                                   # tried in order when a role's model is missing or fails to load
+  router: [light]
+  light: []
+  coder: [light]
+  reasoner: [coder, light]
+  vision: []

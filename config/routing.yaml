@@ -1,0 +1,85 @@
+# Routing: role field > prefix override > image > rule score > (optional) classifier > tie-break.
+# Every decision is appended to logs/routing.jsonl.
+default_role: light
+image_role: vision
+log_file: routing.jsonl                      # inside LOG_DIR (./logs on the host)
+
+overrides:                                   # message prefix -> role (prefix is stripped before the model sees it)
+  "/fast": light
+  "/code": coder
+  "/deep": reasoner
+
+rules:                                       # case-insensitive substring match, each rule counts once; scores sum per role
+  coder:
+    - {match: "```", weight: 3}
+    - {match: "traceback", weight: 3}
+    - {match: "stack trace", weight: 3}
+    - {match: "exception", weight: 2}
+    - {match: "compile error", weight: 3}
+    - {match: "syntax error", weight: 3}
+    - {match: "not found error", weight: 2}
+    - {match: "cannot find module", weight: 3}
+    - {match: "modulenotfounderror", weight: 3}
+    - {match: "npm ", weight: 1}
+    - {match: "pip ", weight: 1}
+    - {match: "error", weight: 1}
+    - {match: "refactor", weight: 2}
+    - {match: "unit test", weight: 2}
+    - {match: "dockerfile", weight: 2}
+    - {match: "docker compose", weight: 2}
+    - {match: "regex", weight: 2}
+    - {match: "sql query", weight: 2}
+    - {match: "function", weight: 1}
+    - {match: "class ", weight: 1}
+    - {match: "debug", weight: 2}
+    - {match: "bug", weight: 1}
+    - {match: "code", weight: 1}
+    - {match: "script", weight: 1}
+    - {match: ".py", weight: 1}
+    - {match: ".cs", weight: 1}
+    - {match: ".ts", weight: 1}
+    - {match: ".js", weight: 1}
+    - {match: "python", weight: 1}
+    - {match: "c#", weight: 1}
+    - {match: "javascript", weight: 1}
+    - {match: "typescript", weight: 1}
+    - {match: "scaffold", weight: 3}
+    - {match: "create project", weight: 3}
+    - {match: "implement", weight: 2}
+    - {match: "write a", weight: 1}
+  reasoner:
+    - {match: "architecture", weight: 2}
+    - {match: "trade-off", weight: 2}
+    - {match: "tradeoff", weight: 2}
+    - {match: "pros and cons", weight: 2}
+    - {match: "compare", weight: 1}
+    - {match: "deep dive", weight: 3}
+    - {match: "root cause", weight: 2}
+    - {match: "design a ", weight: 2}
+    - {match: "explain in detail", weight: 3}
+    - {match: "step by step", weight: 1}
+    - {match: "strategy", weight: 2}
+    - {match: "should i", weight: 1}
+  light:
+    - {match: "summarize", weight: 2}
+    - {match: "summary", weight: 2}
+    - {match: "rewrite", weight: 2}
+    - {match: "rephrase", weight: 2}
+    - {match: "translate", weight: 2}
+    - {match: "what is", weight: 1}
+    - {match: "who is", weight: 2}
+    - {match: "define", weight: 1}
+    - {match: "email", weight: 1}
+
+thresholds:
+  min_score: 2                               # best role below this -> default_role
+  margin: 1                                  # winner must beat the runner-up by this much, else "ambiguous"
+  long_prompt_chars: 1500
+  long_prompt_bonus: {coder: 1}              # long prompts add points to roles that already scored
+
+tie_break: [coder, reasoner, light]          # ambiguous and no classifier -> first of the tied roles in this order
+
+classifier:                                  # asks the `router` role to pick, JSON-schema constrained
+  enabled: true                              # enabled 2026-10-09 by user (T2.5): ~8 s swap cost on ambiguous prompts only, see BENCH.md
+  only_when_ambiguous: true
+  timeout_s: 8

@@ -1,30 +1,10 @@
-version: "3.9"
-
+# AMD GPU via ROCm (Linux only). Untested on this project's hardware (TARGET.md non-goal); kept working on paper.
 services:
-  app:
-    build:
-      context: ./app
-      dockerfile: Dockerfile.amd
-      args:
-        ROCM_GPU_TARGET: ${ROCM_GPU_TARGET:-gfx1100}
-    container_name: twentyone_app
-    restart: unless-stopped
-    depends_on:
-      - chromadb
-    ports:
-      - "7000:7000"
-    volumes:
-      - ${HOME}/models:/models:ro
-      - ./rag/documents:/app/rag/documents:ro
-      - ./rag/coding_issues:/app/rag/coding_issues
-      - ./cleaned:/app/cleaned:ro
-      - ./data:/app/data:ro
-      - ./workspace:/app/workspace
-    env_file:
-      - .env
+  ollama:
+    image: ollama/ollama:0.35.1-rocm
     devices:
-      - /dev/kfd:/dev/kfd
-      - /dev/dri:/dev/dri
-    group_add:
-      - video
-      - render
+      - /dev/kfd
+      - /dev/dri
+    # Cards ROCm doesn't list officially sometimes need e.g. HSA_OVERRIDE_GFX_VERSION=10.3.0 (RX 6000) - see Ollama docs.
+    # environment:
+    #   HSA_OVERRIDE_GFX_VERSION: "10.3.0"

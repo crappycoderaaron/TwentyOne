@@ -1,0 +1,5 @@
+# RTX 4060 8 GB + ~16 GB RAM: a 19 GB MoE would page to disk. Use 8B models; same num_ctx avoids reloads.
+roles:
+  coder:    {model: qwen3:8b, num_ctx: 8192, think: false, pull: now}   # swap to a dedicated small coder after T0.5
+  reasoner: {model: qwen3:8b, num_ctx: 8192, think: true, pull: now}
+  vision:   {model: qwen3-vl:4b-instruct, num_ctx: 8192, pull: ask}

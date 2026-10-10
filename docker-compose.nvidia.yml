@@ -1,34 +1,10 @@
+# NVIDIA GPU (Linux with nvidia-container-toolkit, or Windows 11 WSL2). Only the ollama service gets the GPU.
 services:
-  app:
-    build:
-      context: ./app
-      dockerfile: Dockerfile.nvidia
-      args:
-        CUDA_ARCH: ${CUDA_ARCH:-89}
-    container_name: twentyone_app
-    restart: unless-stopped
-    depends_on:
-      - chromadb
-    ports:
-      - "7000:7000"
-    volumes:
-      - models:/models:ro
-      - ./rag/documents:/app/rag/documents:ro
-      - ./rag/coding_issues:/app/rag/coding_issues
-      - ./cleaned:/app/cleaned:ro
-      - ./data:/app/data:ro
-      - ./workspace:/app/workspace
-    env_file:
-      - .env
+  ollama:
     deploy:
       resources:
         reservations:
           devices:
             - driver: nvidia
-              count: 1
+              count: all
               capabilities: [gpu]
-
-volumes:
-  models:
-    name: twentyone_models
-    external: true
